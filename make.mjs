@@ -23,6 +23,21 @@ export const hash = (s) => {
   return h.toString(16).padStart(8, '0');
 };
 
+// fixes for words whisper gets wrong (poprawki.txt "wrong => right"), applied to old files too
+const FIXES = (existsSync('poprawki.txt') ? readFileSync('poprawki.txt', 'utf8') : '')
+  .split('\n')
+  .map((l) => l.trim())
+  .filter((l) => l && !l.startsWith('#') && l.includes('=>'))
+  .map((l) => l.split('=>').map((x) => x.trim()))
+  .filter(([a, b]) => a && b && a !== b)
+  .map(([a, b]) => [new RegExp(`(?<![\\p{L}\\p{N}])${a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'giu'), b]);
+const keepCase = (found, right) => (found === found.toUpperCase() && found.length > 1 ? right.toUpperCase() : found[0] === found[0].toUpperCase() ? right[0].toUpperCase() + right.slice(1) : right);
+export const fix = (t) => FIXES.reduce((s, [re, right]) => s.replace(re, (f) => keepCase(f, right)), t);
+const PROMPT =
+  'Wiadomości lokalne z Żar i okolic: Żary, Żagań, Lubsko, Jasień, Łęknica, Trzebiel, Lipinki Łużyckie, Przewóz, Tuplice, Brody. ' +
+  'Ulice: Okrzei, Lotników, Zielonogórska, Ułańska, Długosza, Kościuszki, Moniuszki, Wrocławska, Podchorążych, Szymanowskiego, Rynek. ' +
+  'Pałac Promnitzów, Baszta Głodowa, Feniks, Spomasz, Telewizja Żary, starosta, burmistrz, Rada Miejska.';
+
 const unesc = (s) => s.replace(/&amp;/g, '&').replace(/&#0?38;/g, '&').replace(/&quot;/g, '"').replace(/&#8211;/g, '-');
 const index = existsSync('index.json') ? JSON.parse(readFileSync('index.json', 'utf8')) : {};
 mkdirSync('v', { recursive: true });
@@ -64,12 +79,12 @@ for (const feed of FEEDS) {
       form.append('language', 'pl');
       form.append('response_format', 'verbose_json');
       form.append('timestamp_granularities[]', 'segment');
-      form.append('prompt', feed.prompt ?? 'Wiadomości lokalne z Żar i okolic. Żary, Żagań, Lubsko, Jasień, Feniks, Rynek.');
+      form.append('prompt', feed.prompt ?? PROMPT);
       const r = await fetch('https://api.openai.com/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: `Bearer ${KEY}` }, body: form });
       if (!r.ok) throw new Error('openai ' + r.status + ' ' + (await r.text()).slice(0, 300));
       const j = await r.json();
-      const seg = (j.segments ?? []).map((s) => ({ s: Math.round(s.start * 10) / 10, e: Math.round(s.end * 10) / 10, t: s.text.trim() })).filter((s) => s.t);
-      writeFileSync(`v/${id}.json`, JSON.stringify({ src, title, secs: Math.round(secs), text: (j.text ?? '').trim(), seg }));
+      const seg = (j.segments ?? []).map((s) => ({ s: Math.round(s.start * 10) / 10, e: Math.round(s.end * 10) / 10, t: fix(s.text.trim()) })).filter((s) => s.t);
+      writeFileSync(`v/${id}.json`, JSON.stringify({ src, title, secs: Math.round(secs), text: fix((j.text ?? '').trim()), seg }));
       index[id] = { src, title, at: new Date().toISOString(), secs: Math.round(secs), kb: Math.round(statSync('a.mp3').size / 1024) };
       done++;
     } catch (e) {
@@ -78,6 +93,17 @@ for (const feed of FEEDS) {
       for (const f of ['in.mp4', 'a.mp3']) rmSync(f, { force: true });
     }
   }
+}
+// re-apply the fixes to every file (cheap, no OpenAI): new lines in poprawki.txt fix old captions too
+for (const [id, e] of Object.entries(index)) {
+  const f = `v/${id}.json`;
+  if (!e.at || !existsSync(f)) continue;
+  const before = readFileSync(f, 'utf8');
+  const v = JSON.parse(before);
+  v.text = fix(v.text);
+  for (const s of v.seg) s.t = fix(s.t);
+  const after = JSON.stringify(v);
+  if (after !== before) writeFileSync(f, after);
 }
 writeFileSync('index.json', JSON.stringify(index, null, 1));
 console.log(`done: ${done} new`);

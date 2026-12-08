@@ -1,0 +1,3 @@
+# Poprawki napisów: "źle => dobrze", jedna na linię. Działa na całe słowa, bez względu na wielkość liter.
+# Po dodaniu linii poprawią się też stare napisy (przy następnym uruchomieniu, co godzinę).
+Okrzej => Okrzei
